@@ -16,13 +16,16 @@ export default function Navbar({ user, currentPage, onNavigate, onLogout }) {
           <button className="hamburger-btn" onClick={() => setMenuOpen(!menuOpen)} aria-label="Menu">
             ☰
           </button>
-          <div className="brand-wrap" onClick={() => go('catalog')}>
+          <div className="brand-wrap" onClick={() => go('home')}>
             <div className="brand-icon">✦</div>
             <span className="brand">SkillMart</span>
           </div>
         </div>
 
         <nav className="nav-links">
+          <button className={`nav-btn ${currentPage === 'home' ? 'active' : ''}`} onClick={() => go('home')}>
+            Beranda
+          </button>
           <button className={`nav-btn ${currentPage === 'catalog' ? 'active' : ''}`} onClick={() => go('catalog')}>
             Katalog Jasa
           </button>
@@ -63,6 +66,7 @@ export default function Navbar({ user, currentPage, onNavigate, onLogout }) {
       </div>
 
       <div className={`mobile-menu ${menuOpen ? 'open' : ''}`}>
+        <button className="nav-btn" style={{ textAlign: 'left' }} onClick={() => go('home')}>Beranda</button>
         <button className="nav-btn" style={{ textAlign: 'left' }} onClick={() => go('catalog')}>Katalog Jasa</button>
         {user && (
           <>

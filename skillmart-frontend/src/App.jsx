@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import Navbar from './components/Navbar';
+import HomePage from './pages/HomePage';
 import LoginPage from './pages/LoginPage';
 import CatalogPage from './pages/CatalogPage';
 import OrdersPage from './pages/OrdersPage';
@@ -14,7 +15,7 @@ export default function App() {
       return null;
     }
   });
-  const [page, setPage] = useState('catalog');
+  const [page, setPage] = useState('home');
 
   const handleLogout = () => {
     localStorage.removeItem('skillmart_token');
@@ -28,9 +29,9 @@ export default function App() {
       <LoginPage
         onSuccess={(u) => {
           setUser(u);
-          setPage('catalog');
+          setPage('home');
         }}
-        onBackToCatalog={() => setPage('catalog')}
+        onBackToCatalog={() => setPage('home')}
       />
     );
   }
@@ -39,6 +40,13 @@ export default function App() {
     <div style={{ minHeight: '100vh', display: 'flex', flexDirection: 'column' }}>
       <Navbar user={user} currentPage={page} onNavigate={setPage} onLogout={handleLogout} />
       <div style={{ flex: 1 }}>
+        {page === 'home' && (
+          <HomePage
+            user={user}
+            onNavigateCatalog={() => setPage('catalog')}
+            onNavigateLogin={() => setPage('login')}
+          />
+        )}
         {page === 'catalog' && (
           <CatalogPage
             user={user}
