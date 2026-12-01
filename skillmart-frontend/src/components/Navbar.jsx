@@ -1,11 +1,8 @@
 import { useState } from 'react';
+import { getAvatarUrl } from '../utils/images';
 
 export default function Navbar({ user, currentPage, onNavigate, onLogout }) {
   const [menuOpen, setMenuOpen] = useState(false);
-
-  const initials = user?.name
-    ? user.name.split(' ').map((n) => n[0]).join('').slice(0, 2).toUpperCase()
-    : 'SM';
 
   const go = (page) => {
     onNavigate(page);
@@ -19,7 +16,10 @@ export default function Navbar({ user, currentPage, onNavigate, onLogout }) {
           <button className="hamburger-btn" onClick={() => setMenuOpen(!menuOpen)} aria-label="Menu">
             ☰
           </button>
-          <span className="brand" onClick={() => go('catalog')}>SKILLMART</span>
+          <div className="brand-wrap" onClick={() => go('catalog')}>
+            <div className="brand-icon">✦</div>
+            <span className="brand">SkillMart</span>
+          </div>
         </div>
 
         <nav className="nav-links">
@@ -39,15 +39,23 @@ export default function Navbar({ user, currentPage, onNavigate, onLogout }) {
         </nav>
 
         <div className="nav-user">
+          <span className="muted desktop-only" style={{ fontSize: '0.84rem' }}>📍 Palembang</span>
           {user ? (
             <>
-              <div className="avatar-circle" title={user.name}>{initials}</div>
-              <button className="nav-btn desktop-only" onClick={onLogout} style={{ background: 'rgba(0,0,0,0.2)' }}>
+              <img
+                src={getAvatarUrl(user.name)}
+                alt={user.name}
+                className="avatar-img"
+                title={user.name}
+                onClick={() => go('profile')}
+                style={{ cursor: 'pointer' }}
+              />
+              <button className="btn btn-outline btn-sm desktop-only" onClick={onLogout}>
                 Keluar
               </button>
             </>
           ) : (
-            <button className="btn btn-sm" style={{ background: '#fff', color: '#7a1c24' }} onClick={() => go('login')}>
+            <button className="btn btn-primary btn-sm" onClick={() => go('login')}>
               Masuk / Daftar
             </button>
           )}
@@ -60,7 +68,7 @@ export default function Navbar({ user, currentPage, onNavigate, onLogout }) {
           <>
             <button className="nav-btn" style={{ textAlign: 'left' }} onClick={() => go('orders')}>Pesanan Saya</button>
             <button className="nav-btn" style={{ textAlign: 'left' }} onClick={() => go('profile')}>Profil</button>
-            <button className="nav-btn" style={{ textAlign: 'left', color: '#fecaca' }} onClick={onLogout}>Keluar ({user.name})</button>
+            <button className="nav-btn" style={{ textAlign: 'left', color: '#b91c1c' }} onClick={onLogout}>Keluar ({user.name})</button>
           </>
         )}
         {!user && (

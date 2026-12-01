@@ -1,19 +1,28 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api/api';
+import {
+  PRESET_IMAGES,
+  resolveServiceMedia,
+  saveCustomServiceImage,
+  getAvatarUrl,
+} from '../utils/images';
 
 export default function CatalogPage({ user, onRequireLogin, onOrderSuccess }) {
   const [categories, setCategories] = useState([]);
   const [services, setServices] = useState([]);
   const [selectedCat, setSelectedCat] = useState('');
   const [search, setSearch] = useState('');
+  const [priceFilter, setPriceFilter] = useState('all');
+  const [minRating, setMinRating] = useState(0);
   const [loading, setLoading] = useState(true);
   const [msg, setMsg] = useState({ type: '', text: '' });
 
-  // Modals state
+  // Full detail view state (Gambar 4 Proposal)
   const [detailService, setDetailService] = useState(null);
   const [serviceReviews, setServiceReviews] = useState([]);
   const [orderForm, setOrderForm] = useState({ requirementDescription: '', scheduledDate: '' });
 
+  // Add / Edit Service Modal
   const [showServiceModal, setShowServiceModal] = useState(false);
   const [editingService, setEditingService] = useState(null);
   const [serviceForm, setServiceForm] = useState({
@@ -22,8 +31,10 @@ export default function CatalogPage({ user, onRequireLogin, onOrderSuccess }) {
     description: '',
     price: '',
     estimatedDays: '2-3 hari kerja',
+    imageUrl: '',
   });
 
+  // Add Category Modal
   const [showCategoryModal, setShowCategoryModal] = useState(false);
   const [catForm, setCatForm] = useState({ name: '', description: '' });
 
@@ -49,17 +60,20 @@ export default function CatalogPage({ user, onRequireLogin, onOrderSuccess }) {
 
   const handleFilterCategory = (catId) => {
     setSelectedCat(catId);
+    setDetailService(null);
     loadData(catId, search);
   };
 
   const handleSearchSubmit = (e) => {
     e.preventDefault();
+    setDetailService(null);
     loadData(selectedCat, search);
   };
 
   const openDetail = async (svc) => {
     setDetailService(svc);
     setOrderForm({ requirementDescription: '', scheduledDate: '' });
+    window.scrollTo({ top: 0, behavior: 'smooth' });
     try {
       const [fullSvc, revs] = await Promise.all([
         api.getServiceById(svc._id),
@@ -85,7 +99,7 @@ export default function CatalogPage({ user, onRequireLogin, onOrderSuccess }) {
         scheduledDate: orderForm.scheduledDate,
       });
       setDetailService(null);
-      setMsg({ type: 'success', text: 'Pesanan berhasil dibuat! Silakan cek menu Pesanan Saya.' });
+      setMsg({ type: 'success', text: 'Pesanan berhasil diajukan! Membuka halaman Pesanan Saya...' });
       onOrderSuccess();
     } catch (err) {
       setMsg({ type: 'error', text: err.message });
@@ -100,11 +114,13 @@ export default function CatalogPage({ user, onRequireLogin, onOrderSuccess }) {
       description: '',
       price: '',
       estimatedDays: '2-3 hari kerja',
+      imageUrl: '',
     });
     setShowServiceModal(true);
   };
 
   const openEditService = (svc) => {
+    const media = resolveServiceMedia(svc);
     setEditingService(svc);
     setServiceForm({
       category: svc.category?._id || svc.category || '',
@@ -112,6 +128,7 @@ export default function CatalogPage({ user, onRequireLogin, onOrderSuccess }) {
       description: svc.description,
       price: svc.price,
       estimatedDays: svc.estimatedDays || '2-3 hari kerja',
+      imageUrl: media.main,
     });
     setShowServiceModal(true);
   };
@@ -119,12 +136,20 @@ export default function CatalogPage({ user, onRequireLogin, onOrderSuccess }) {
   const handleSaveService = async (e) => {
     e.preventDefault();
     try {
-      const payload = { ...serviceForm, price: Number(serviceForm.price) };
+      const payload = {
+        category: serviceForm.category,
+        title: serviceForm.title,
+        description: serviceForm.description,
+        price: Number(serviceForm.price),
+        estimatedDays: serviceForm.estimatedDays,
+      };
       if (editingService) {
-        await api.updateService(editingService._id, payload);
+        const updated = await api.updateService(editingService._id, payload);
+        if (serviceForm.imageUrl) saveCustomServiceImage(updated._id, serviceForm.imageUrl);
         setMsg({ type: 'success', text: 'Layanan jasa berhasil diperbarui.' });
       } else {
-        await api.createService(payload);
+        const created = await api.createService(payload);
+        if (serviceForm.imageUrl) saveCustomServiceImage(created._id, serviceForm.imageUrl);
         setMsg({ type: 'success', text: 'Layanan jasa baru berhasil ditambahkan.' });
       }
       setShowServiceModal(false);
@@ -139,6 +164,7 @@ export default function CatalogPage({ user, onRequireLogin, onOrderSuccess }) {
     try {
       await api.deleteService(id);
       setMsg({ type: 'success', text: 'Layanan jasa berhasil dihapus.' });
+      if (detailService?._id === id) setDetailService(null);
       loadData();
     } catch (err) {
       setMsg({ type: 'error', text: err.message });
@@ -158,157 +184,137 @@ export default function CatalogPage({ user, onRequireLogin, onOrderSuccess }) {
     }
   };
 
-  const formatRp = (val) => `Rp ${Number(val || 0).toLocaleString('id-ID')}`;
+  const formatRp = (val) => `Rp${Number(val || 0).toLocaleString('id-ID')}`;
 
-  return (
-    <div className="container">
-      {msg.text && (
-        <div className={`alert ${msg.type === 'error' ? 'alert-error' : 'alert-success'}`} style={{ display: 'flex', justifyContent: 'space-between' }}>
-          <span>{msg.text}</span>
-          <button onClick={() => setMsg({ type: '', text: '' })} style={{ background: 'none', border: 'none', cursor: 'pointer', fontWeight: 700 }}>✕</button>
-        </div>
-      )}
+  // Apply client-side price & rating filters
+  const filteredServices = services.filter((s) => {
+    if (priceFilter === 'low' && s.price >= 100000) return false;
+    if (priceFilter === 'mid' && (s.price < 100000 || s.price > 500000)) return false;
+    if (priceFilter === 'high' && s.price <= 500000) return false;
+    if (minRating > 0 && (s.ratingAverage || 0) < minRating) return false;
+    return true;
+  });
 
-      {/* Mobile Category Chips */}
-      <div className="mobile-chips">
-        <button className={`chip ${selectedCat === '' ? 'active' : ''}`} onClick={() => handleFilterCategory('')}>
-          Semua
-        </button>
-        {categories.map((c) => (
-          <button key={c._id} className={`chip ${selectedCat === c._id ? 'active' : ''}`} onClick={() => handleFilterCategory(c._id)}>
-            {c.name}
+  // If viewing detail page (Gambar 4 Proposal)
+  if (detailService) {
+    const media = resolveServiceMedia(detailService);
+    return (
+      <div className="container">
+        <div style={{ marginBottom: 14, fontSize: '0.9rem' }}>
+          <button
+            onClick={() => setDetailService(null)}
+            style={{ background: 'none', border: 'none', color: '#7a1c24', fontWeight: 700, cursor: 'pointer' }}
+          >
+            ← Kembali ke Katalog Jasa
           </button>
-        ))}
-      </div>
+          <span className="muted"> / {detailService.category?.name || 'Layanan'} / {detailService.title}</span>
+        </div>
 
-      <div className="catalog-layout">
-        {/* Desktop Sidebar */}
-        <aside className="sidebar">
-          <div className="sidebar-title">Kategori Jasa</div>
-          <div className="cat-list">
-            <button className={`cat-item ${selectedCat === '' ? 'active' : ''}`} onClick={() => handleFilterCategory('')}>
-              Semua Kategori
-            </button>
-            {categories.map((c) => (
-              <button key={c._id} className={`cat-item ${selectedCat === c._id ? 'active' : ''}`} onClick={() => handleFilterCategory(c._id)}>
-                {c.name}
-              </button>
-            ))}
+        <span className="badge badge-maroon">{detailService.category?.name || 'Layanan Profesional'}</span>
+        <h1 style={{ fontSize: '2rem', fontWeight: 800, marginTop: 6 }}>{detailService.title}</h1>
+        <p className="muted" style={{ marginTop: 4 }}>
+          ★ <strong>{detailService.ratingAverage || '5.0'}</strong> ({detailService.totalReviews || serviceReviews.length} ulasan) • Estimasi {detailService.estimatedDays}
+        </p>
+
+        {/* Photo Gallery (Gambar 4 Proposal) */}
+        <div className="detail-gallery-grid">
+          <img src={media.main} alt={detailService.title} className="detail-main-img" />
+          <div className="detail-side-imgs">
+            <img src={media.gallery[0]} alt="Preview 1" className="detail-side-img" />
+            <img src={media.gallery[1]} alt="Preview 2" className="detail-side-img" />
           </div>
+        </div>
 
-          {user && (
-            <button className="btn btn-outline btn-sm" style={{ width: '100%', marginTop: 16 }} onClick={() => setShowCategoryModal(true)}>
-              + Tambah Kategori
-            </button>
-          )}
-        </aside>
+        <div className="detail-grid">
+          <div>
+            <div className="card card-padded" style={{ marginBottom: 18 }}>
+              <h3 style={{ marginBottom: 8 }}>Tentang jasa ini</h3>
+              <p style={{ color: '#374151', lineHeight: 1.65 }}>{detailService.description}</p>
+              <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', marginTop: 16, paddingTop: 14, borderTop: '1px solid #e5e0d8', fontSize: '0.88rem' }}>
+                <div>⏱ <strong>Estimasi pengerjaan:</strong> {detailService.estimatedDays}</div>
+                <div>🔄 <strong>Garansi:</strong> Revisi &amp; Konsultasi</div>
+                <div>✅ <strong>Status:</strong> Tersedia</div>
+              </div>
+            </div>
 
-        {/* Main Content */}
-        <main>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 }}>
-            <h1 style={{ fontSize: '1.5rem' }}>Katalog Layanan Jasa</h1>
-
-            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-              <form onSubmit={handleSearchSubmit} style={{ display: 'flex', gap: 6 }}>
-                <input
-                  className="input"
-                  style={{ width: 220 }}
-                  placeholder="Cari layanan jasa..."
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
+            <div className="card card-padded" style={{ marginBottom: 18 }}>
+              <h3 style={{ marginBottom: 12 }}>Penyedia jasa</h3>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+                <img
+                  src={getAvatarUrl(detailService.provider?.name)}
+                  alt={detailService.provider?.name}
+                  style={{ width: 56, height: 56, borderRadius: '50%' }}
                 />
-                <button className="btn btn-outline btn-sm" type="submit">Cari</button>
-              </form>
+                <div style={{ flex: 1 }}>
+                  <div style={{ fontWeight: 700, fontSize: '1.05rem' }}>
+                    {detailService.provider?.name || 'Penyedia Jasa SkillMart'} <span style={{ color: '#15803d' }}>✔</span>
+                  </div>
+                  <div className="muted">{detailService.provider?.bio || 'Spesialis & Praktisi Berpengalaman'}</div>
+                  <div style={{ fontSize: '0.84rem', marginTop: 4 }}>
+                    📞 {detailService.provider?.contact || '-'} • ✉️ {detailService.provider?.email || '-'}
+                  </div>
+                </div>
+              </div>
 
-              {user && (user.role === 'penyedia' || user.role === 'admin') && (
-                <button className="btn btn-primary btn-sm" onClick={openAddService}>
-                  + Tambah Jasa
-                </button>
+              <h4 style={{ marginTop: 18, fontSize: '0.95rem' }}>Portofolio pilihan</h4>
+              <div className="portfolio-grid">
+                {media.gallery.map((gUrl, idx) => (
+                  <img key={idx} src={gUrl} alt={`Portofolio ${idx + 1}`} className="portfolio-img" />
+                ))}
+              </div>
+            </div>
+
+            <div className="card card-padded">
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+                <h3>Ulasan pelanggan ({serviceReviews.length})</h3>
+                <span style={{ color: '#b45309', fontWeight: 800, fontSize: '1.1rem' }}>
+                  ★ {detailService.ratingAverage || '5.0'}
+                </span>
+              </div>
+              {serviceReviews.length === 0 ? (
+                <p className="muted">Belum ada ulasan untuk layanan ini. Jadilah pelanggan pertama yang memesan!</p>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                  {serviceReviews.map((rev) => (
+                    <div key={rev._id} style={{ background: '#faf8f5', padding: 14, borderRadius: 10, border: '1px solid #e5e0d8' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                          <img src={getAvatarUrl(rev.customer?.name)} alt="" style={{ width: 28, height: 28, borderRadius: '50%' }} />
+                          <strong>{rev.customer?.name || 'Pelanggan'}</strong>
+                        </div>
+                        <span style={{ color: '#b45309', fontWeight: 700 }}>★ {rev.rating}/5</span>
+                      </div>
+                      <p style={{ fontSize: '0.92rem' }}>{rev.comment}</p>
+                    </div>
+                  ))}
+                </div>
               )}
             </div>
           </div>
 
-          {loading ? (
-            <p className="muted">Memuat daftar layanan jasa...</p>
-          ) : services.length === 0 ? (
-            <div className="card" style={{ textAlign: 'center', padding: 40 }}>
-              <p className="muted">Belum ada layanan jasa yang ditemukan.</p>
-            </div>
-          ) : (
-            <div className="services-grid">
-              {services.map((svc) => {
-                const isOwner = user && (svc.provider?._id === user._id || svc.provider === user._id || user.role === 'admin');
-                return (
-                  <div className="card" key={svc._id}>
-                    <div>
-                      <div className="card-thumb">
-                        <span className="badge badge-maroon">{svc.category?.name || 'Umum'}</span>
-                        <span className="badge badge-green">Tersedia</span>
-                      </div>
-                      <h3 style={{ fontSize: '1.05rem', marginBottom: 4 }}>{svc.title}</h3>
-                      <p className="muted" style={{ fontSize: '0.84rem', marginBottom: 8 }}>
-                        Oleh: <strong>{svc.provider?.name || 'Penyedia Jasa'}</strong>
-                      </p>
-                      <div className="price">{formatRp(svc.price)}</div>
-                      <p className="muted" style={{ marginBottom: 14 }}>
-                        ★ {svc.ratingAverage || 0} ({svc.totalReviews || 0} ulasan) • {svc.estimatedDays}
-                      </p>
-                    </div>
-
-                    <div style={{ display: 'flex', gap: 8 }}>
-                      <button className="btn btn-primary btn-sm" style={{ flex: 1 }} onClick={() => openDetail(svc)}>
-                        Detail &amp; Pesan
-                      </button>
-                      {isOwner && (
-                        <>
-                          <button className="btn btn-outline btn-sm" onClick={() => openEditService(svc)}>Edit</button>
-                          <button className="btn btn-danger btn-sm" onClick={() => handleDeleteService(svc._id)}>Hapus</button>
-                        </>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </main>
-      </div>
-
-      {/* Modal Detail Jasa & Form Pemesanan */}
-      {detailService && (
-        <div className="modal-backdrop" onClick={() => setDetailService(null)}>
-          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'start', marginBottom: 12 }}>
-              <div>
-                <span className="badge badge-maroon">{detailService.category?.name || 'Jasa'}</span>
-                <h2 style={{ marginTop: 6 }}>{detailService.title}</h2>
-              </div>
-              <button onClick={() => setDetailService(null)} style={{ background: 'none', border: 'none', fontSize: '1.2rem', cursor: 'pointer' }}>✕</button>
-            </div>
-
-            <div className="price">{formatRp(detailService.price)}</div>
-            <p style={{ margin: '10px 0' }}>{detailService.description}</p>
-            <p className="muted" style={{ marginBottom: 14 }}>
-              Penyedia: <strong>{detailService.provider?.name}</strong> ({detailService.provider?.contact || detailService.provider?.email}) • Estimasi: {detailService.estimatedDays}
+          {/* Right Sticky Booking Form (Gambar 4 Proposal) */}
+          <div className="card card-padded" style={{ position: 'sticky', top: 88 }}>
+            <span className="muted" style={{ fontSize: '0.8rem' }}>Mulai dari</span>
+            <div className="price" style={{ fontSize: '1.65rem', marginBottom: 4 }}>{formatRp(detailService.price)}</div>
+            <p className="muted" style={{ fontSize: '0.82rem', marginBottom: 16 }}>
+              Harga transparan sesuai ruang lingkup pekerjaan.
             </p>
 
-            <hr style={{ border: 'none', borderTop: '1px solid #e5e7eb', margin: '14px 0' }} />
-
-            <h3 style={{ marginBottom: 10 }}>Pesan Layanan Ini</h3>
+            <h3 style={{ fontSize: '1rem', marginBottom: 10 }}>Ceritakan kebutuhanmu</h3>
             <form onSubmit={handleOrderSubmit}>
               <div className="form-group">
-                <label className="form-label">Deskripsi Kebutuhan Anda</label>
+                <label className="form-label">Deskripsi kebutuhan</label>
                 <textarea
                   className="input"
-                  rows={3}
+                  rows={4}
                   required
-                  placeholder="Jelaskan detail pekerjaan yang dibutuhkan..."
+                  placeholder="Contoh: Saya membutuhkan analisa teknikal & fundamental atau pembuatan fitur..."
                   value={orderForm.requirementDescription}
                   onChange={(e) => setOrderForm({ ...orderForm, requirementDescription: e.target.value })}
                 />
               </div>
               <div className="form-group">
-                <label className="form-label">Target Tanggal Pengerjaan</label>
+                <label className="form-label">Jadwal yang diharapkan</label>
                 <input
                   type="date"
                   className="input"
@@ -317,34 +323,209 @@ export default function CatalogPage({ user, onRequireLogin, onOrderSuccess }) {
                   onChange={(e) => setOrderForm({ ...orderForm, scheduledDate: e.target.value })}
                 />
               </div>
-              <button className="btn btn-primary" style={{ width: '100%' }}>
-                {user ? 'Kirim Pesanan Jasa' : 'Masuk untuk Memesan'}
+              <button type="submit" className="btn btn-primary" style={{ width: '100%', padding: 12 }}>
+                {user ? '🚀 Ajukan Pesanan' : 'Masuk untuk Memesan'}
               </button>
             </form>
-
-            <hr style={{ border: 'none', borderTop: '1px solid #e5e7eb', margin: '18px 0' }} />
-
-            <h3 style={{ marginBottom: 10 }}>Ulasan Pelanggan ({serviceReviews.length})</h3>
-            {serviceReviews.length === 0 ? (
-              <p className="muted">Belum ada ulasan untuk layanan ini.</p>
-            ) : (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                {serviceReviews.map((rev) => (
-                  <div key={rev._id} style={{ background: '#f8f9fa', padding: 10, borderRadius: 8 }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.88rem' }}>
-                      <strong>{rev.customer?.name || 'Pelanggan'}</strong>
-                      <span style={{ color: '#b45309', fontWeight: 700 }}>★ {rev.rating}/5</span>
-                    </div>
-                    <p style={{ fontSize: '0.9rem', marginTop: 4 }}>{rev.comment}</p>
-                  </div>
-                ))}
-              </div>
-            )}
           </div>
         </div>
-      )}
+      </div>
+    );
+  }
 
-      {/* Modal Tambah / Edit Jasa */}
+  return (
+    <>
+      {/* Maroon Hero Header (Gambar 3 Proposal) */}
+      <div className="hero-banner">
+        <div className="hero-inner">
+          <div className="hero-kicker">TEMUKAN TALENTA DI SEKITARMU</div>
+          <h1 className="hero-title">Jasa lokal untuk setiap kebutuhan.</h1>
+          <p className="hero-sub">
+            Telusuri penyedia terverifikasi, lihat portofolio &amp; gambar layanan, lalu ajukan pesanan sesuai kebutuhanmu.
+          </p>
+          <form className="hero-search-bar" onSubmit={handleSearchSubmit}>
+            <input
+              className="hero-search-input"
+              placeholder="🔍 Cari analisa pasar modal, desain poster, pembuatan website, servis laptop..."
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+            <button type="submit" className="btn btn-primary">
+              Cari jasa
+            </button>
+          </form>
+        </div>
+      </div>
+
+      <div className="container">
+        {msg.text && (
+          <div className={`alert ${msg.type === 'error' ? 'alert-error' : 'alert-success'}`} style={{ display: 'flex', justifyContent: 'space-between' }}>
+            <span>{msg.text}</span>
+            <button onClick={() => setMsg({ type: '', text: '' })} style={{ background: 'none', border: 'none', cursor: 'pointer', fontWeight: 700 }}>✕</button>
+          </div>
+        )}
+
+        {/* Mobile Category Chips */}
+        <div className="mobile-chips">
+          <button className={`chip ${selectedCat === '' ? 'active' : ''}`} onClick={() => handleFilterCategory('')}>
+            Semua
+          </button>
+          {categories.map((c) => (
+            <button key={c._id} className={`chip ${selectedCat === c._id ? 'active' : ''}`} onClick={() => handleFilterCategory(c._id)}>
+              {c.name}
+            </button>
+          ))}
+        </div>
+
+        <div className="catalog-layout">
+          {/* Desktop Sidebar (Gambar 3 Proposal) */}
+          <aside className="sidebar">
+            <div className="sidebar-title">Kategori</div>
+            <div className="cat-list">
+              <button className={`cat-item ${selectedCat === '' ? 'active' : ''}`} onClick={() => handleFilterCategory('')}>
+                <span>⊞</span> Semua Kategori
+              </button>
+              {categories.map((c) => (
+                <button key={c._id} className={`cat-item ${selectedCat === c._id ? 'active' : ''}`} onClick={() => handleFilterCategory(c._id)}>
+                  <span>✦</span> {c.name}
+                </button>
+              ))}
+            </div>
+
+            {user && (
+              <button className="btn btn-outline btn-sm" style={{ width: '100%', marginTop: 12 }} onClick={() => setShowCategoryModal(true)}>
+                + Tambah Kategori
+              </button>
+            )}
+
+            <hr style={{ border: 'none', borderTop: '1px solid #e5e0d8', margin: '18px 0' }} />
+
+            <div className="sidebar-title">Rentang harga</div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: '0.88rem' }}>
+              {[
+                ['all', 'Semua Harga'],
+                ['low', 'Di bawah Rp100.000'],
+                ['mid', 'Rp100.000 – Rp500.000'],
+                ['high', 'Di atas Rp500.000'],
+              ].map(([val, label]) => (
+                <label key={val} style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
+                  <input
+                    type="radio"
+                    name="priceFilter"
+                    checked={priceFilter === val}
+                    onChange={() => setPriceFilter(val)}
+                  />
+                  {label}
+                </label>
+              ))}
+            </div>
+
+            <hr style={{ border: 'none', borderTop: '1px solid #e5e0d8', margin: '18px 0' }} />
+
+            <div className="sidebar-title">Rating minimum</div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: '0.88rem' }}>
+              {[
+                [0, 'Semua Rating'],
+                [4, '★★★★☆ 4.0 ke atas'],
+                [3, '★★★☆☆ 3.0 ke atas'],
+              ].map(([val, label]) => (
+                <label key={val} style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
+                  <input
+                    type="radio"
+                    name="ratingFilter"
+                    checked={minRating === val}
+                    onChange={() => setMinRating(val)}
+                  />
+                  {label}
+                </label>
+              ))}
+            </div>
+          </aside>
+
+          {/* Main Content */}
+          <main>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, justifyContent: 'space-between', alignItems: 'center', marginBottom: 18 }}>
+              <div>
+                <h2 style={{ fontSize: '1.35rem', fontWeight: 800 }}>Jasa pilihan untukmu</h2>
+                <p className="muted">{filteredServices.length} layanan jasa tersedia</p>
+              </div>
+
+              {user && (user.role === 'penyedia' || user.role === 'admin') && (
+                <button className="btn btn-primary btn-sm" onClick={openAddService}>
+                  + Tambah Jasa Baru
+                </button>
+              )}
+            </div>
+
+            {loading ? (
+              <p className="muted">Memuat daftar layanan jasa...</p>
+            ) : filteredServices.length === 0 ? (
+              <div className="card card-padded" style={{ textAlign: 'center', padding: 40 }}>
+                <p className="muted">Belum ada layanan jasa pada filter ini.</p>
+              </div>
+            ) : (
+              <div className="services-grid">
+                {filteredServices.map((svc) => {
+                  const isOwner = user && (svc.provider?._id === user._id || svc.provider === user._id || user.role === 'admin');
+                  const media = resolveServiceMedia(svc);
+
+                  return (
+                    <div className="card" key={svc._id}>
+                      <div>
+                        <div className="card-img-wrap" onClick={() => openDetail(svc)}>
+                          <img src={media.main} alt={svc.title} className="card-img" />
+                          <span className="card-img-badge-left">{svc.category?.name || 'Umum'}</span>
+                          <span className="badge badge-green card-img-badge-right">Tersedia</span>
+                        </div>
+
+                        <div className="card-body">
+                          <div>
+                            <h3
+                              style={{ fontSize: '1.05rem', fontWeight: 700, marginBottom: 4, cursor: 'pointer' }}
+                              onClick={() => openDetail(svc)}
+                            >
+                              {svc.title}
+                            </h3>
+                            <p className="muted" style={{ fontSize: '0.83rem', marginBottom: 10 }}>
+                              oleh <strong>{svc.provider?.name || 'Penyedia Jasa'}</strong>
+                            </p>
+                          </div>
+
+                          <div>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 12 }}>
+                              <div>
+                                <span className="muted" style={{ fontSize: '0.75rem', display: 'block' }}>Mulai dari</span>
+                                <span className="price">{formatRp(svc.price)}</span>
+                              </div>
+                              <span className="muted" style={{ fontSize: '0.82rem', fontWeight: 600, color: '#b45309' }}>
+                                ★ {svc.ratingAverage || '5.0'} ({svc.totalReviews || 0}) • {svc.estimatedDays}
+                              </span>
+                            </div>
+
+                            <div style={{ display: 'flex', gap: 6 }}>
+                              <button className="btn btn-primary btn-sm" style={{ flex: 1 }} onClick={() => openDetail(svc)}>
+                                Detail &amp; Pesan
+                              </button>
+                              {isOwner && (
+                                <>
+                                  <button className="btn btn-outline btn-sm" onClick={() => openEditService(svc)}>Edit</button>
+                                  <button className="btn btn-danger btn-sm" onClick={() => handleDeleteService(svc._id)}>Hapus</button>
+                                </>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </main>
+        </div>
+      </div>
+
+      {/* Modal Tambah / Edit Jasa dengan Pilihan Gambar Sampul */}
       {showServiceModal && (
         <div className="modal-backdrop" onClick={() => setShowServiceModal(false)}>
           <div className="modal-card" onClick={(e) => e.stopPropagation()}>
@@ -359,10 +540,39 @@ export default function CatalogPage({ user, onRequireLogin, onOrderSuccess }) {
               </div>
               <div className="form-group">
                 <label className="form-label">Judul Jasa</label>
-                <input className="input" required value={serviceForm.title} onChange={(e) => setServiceForm({ ...serviceForm, title: e.target.value })} />
+                <input className="input" required placeholder="Contoh: Menganalisa pasar modal" value={serviceForm.title} onChange={(e) => setServiceForm({ ...serviceForm, title: e.target.value })} />
               </div>
               <div className="form-group">
-                <label className="form-label">Deskripsi</label>
+                <label className="form-label">Pilih Tema Gambar Sampul (Atau Tempel URL Gambar)</label>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 8, marginBottom: 8 }}>
+                  {PRESET_IMAGES.map((p) => (
+                    <div
+                      key={p.id}
+                      onClick={() => setServiceForm({ ...serviceForm, imageUrl: p.main })}
+                      style={{
+                        cursor: 'pointer',
+                        border: serviceForm.imageUrl === p.main ? '3px solid #7a1c24' : '1px solid #e5e0d8',
+                        borderRadius: 8,
+                        overflow: 'hidden',
+                        textAlign: 'center',
+                      }}
+                    >
+                      <img src={p.main} alt={p.label} style={{ width: '100%', height: 48, objectFit: 'cover', display: 'block' }} />
+                      <span style={{ fontSize: '0.68rem', display: 'block', padding: '2px 4px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                        {p.label}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+                <input
+                  className="input"
+                  placeholder="Opsional: URL gambar custom (kosongkan untuk gambar otomatis)"
+                  value={serviceForm.imageUrl}
+                  onChange={(e) => setServiceForm({ ...serviceForm, imageUrl: e.target.value })}
+                />
+              </div>
+              <div className="form-group">
+                <label className="form-label">Deskripsi Lengkap</label>
                 <textarea className="input" rows={3} required value={serviceForm.description} onChange={(e) => setServiceForm({ ...serviceForm, description: e.target.value })} />
               </div>
               <div className="form-group">
@@ -404,6 +614,6 @@ export default function CatalogPage({ user, onRequireLogin, onOrderSuccess }) {
           </div>
         </div>
       )}
-    </div>
+    </>
   );
 }
